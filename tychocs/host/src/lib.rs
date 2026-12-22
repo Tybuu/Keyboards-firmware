@@ -2,6 +2,8 @@
 pub mod radio;
 
 #[cfg(test)]
+pub mod sim;
+#[cfg(test)]
 mod tests {
     use core::{
         cell::{Cell, RefCell},
@@ -13,7 +15,8 @@ mod tests {
     };
 
     use crate::radio::{
-        Packet, PacketChannel, PacketType, Radio, RadioDriver, RadioTrigger, TimerDriver,
+        Packet, PacketChannel, PacketType, RadioDriver, RadioInterruptState, RadioTrigger,
+        TimerDriver,
     };
 
     pub struct TimerTestDriver<'a> {
@@ -147,7 +150,7 @@ mod tests {
         let mut rad_driver = RadioTestDriver::new(host_send_rx, host_receive_tx);
         let mut time_driver = TimerTestDriver::new(&timer_done);
         let mut chan = PacketTestChannel::new(device_receive_tx, done_chan_tx);
-        let mut radio = Radio::new(rad_driver, time_driver, chan);
+        let mut radio = RadioInterruptState::new(rad_driver, time_driver, chan);
 
         let mut packet = Packet::default();
         packet.copy_from_slice(&[12, 44, 55, 66]);
@@ -191,7 +194,7 @@ mod tests {
         let mut rad_driver = RadioTestDriver::new(host_send_rx, host_receive_tx);
         let mut time_driver = TimerTestDriver::new(&timer_done);
         let mut chan = PacketTestChannel::new(device_receive_tx, done_chan_tx);
-        let mut radio = Radio::new(rad_driver, time_driver, chan);
+        let mut radio = RadioInterruptState::new(rad_driver, time_driver, chan);
 
         let mut ack_packet = Packet::default();
         ack_packet.set_type(PacketType::Ack);
@@ -277,7 +280,7 @@ mod tests {
         let mut rad_driver = RadioTestDriver::new(host_send_rx, host_receive_tx);
         let mut time_driver = TimerTestDriver::new(&timer_done);
         let mut chan = PacketTestChannel::new(device_receive_tx, done_chan_tx);
-        let mut radio = Radio::new(rad_driver, time_driver, chan);
+        let mut radio = RadioInterruptState::new(rad_driver, time_driver, chan);
 
         let mut packet = Packet::default();
         packet.copy_from_slice(&[12, 44, 55, 66]);

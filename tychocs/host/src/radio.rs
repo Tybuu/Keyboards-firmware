@@ -3,10 +3,13 @@ use core::{
     sync::{self, atomic::compiler_fence},
 };
 
-const BUFFER_SIZE: usize = 32;
-const META_SIZE: usize = 3;
+// Need to include 1 byte for the len field
+pub(crate) const BUFFER_SIZE: usize = META_SIZE + PACKET_SIZE + 1;
+const META_SIZE: usize = 4;
+pub const PACKET_SIZE: usize = 32;
 
 pub trait RadioDriver {
+    const DEFAULT: Self;
     fn is_disabled(&self) -> bool;
     fn disable(&mut self);
     fn set_packet(&mut self, packet: &mut Packet);
@@ -17,20 +20,22 @@ pub trait RadioDriver {
 }
 
 pub trait TimerDriver {
+    const DEFAULT: Self;
     fn start_timer(&mut self);
     fn stop_timer(&mut self);
     fn clear_timer(&mut self);
-    fn set_timer_duration(&mut self);
+    fn set_timer_duration(&mut self, time_us: u32);
     fn timer_finished(&self) -> bool;
 }
 
 pub trait PacketChannel {
+    const DEFAULT: Self;
     fn send_packet(&self, packet: &Packet);
     fn packet_tx_finished(&self);
 }
 
 #[derive(Default, Debug, PartialEq, Eq)]
-enum RadioState {
+pub(crate) enum RadioState {
     #[default]
     Disabled,
     Tx,
@@ -44,18 +49,18 @@ pub enum RadioTrigger {
     Timer,
 }
 
-pub struct Radio<R: RadioDriver, T: TimerDriver, C: PacketChannel> {
-    radio: R,
-    timer: T,
-    tx_id: u8,
-    rx_id: [u8; 8],
-    ack_packet: Packet,
-    packet: Packet,
-    state: RadioState,
-    chan: C,
+pub struct RadioInterruptState<R: RadioDriver, T: TimerDriver, C: PacketChannel> {
+    pub(crate) radio: R,
+    pub(crate) timer: T,
+    pub(crate) tx_id: u8,
+    pub(crate) rx_id: [u8; 8],
+    pub(crate) ack_packet: Packet,
+    pub(crate) packet: Packet,
+    pub(crate) state: RadioState,
+    pub(crate) chan: C,
 }
 
-impl<R: RadioDriver, T: TimerDriver, C: PacketChannel> Debug for Radio<R, T, C> {
+impl<R: RadioDriver, T: TimerDriver, C: PacketChannel> Debug for RadioInterruptState<R, T, C> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Radio")
             .field("tx_id", &self.tx_id)
@@ -67,17 +72,17 @@ impl<R: RadioDriver, T: TimerDriver, C: PacketChannel> Debug for Radio<R, T, C> 
     }
 }
 
-impl<R: RadioDriver, T: TimerDriver, C: PacketChannel> Radio<R, T, C> {
-    pub fn new(radio: R, timer: T, chan: C) -> Self {
+impl<R: RadioDriver, T: TimerDriver, C: PacketChannel> RadioInterruptState<R, T, C> {
+    pub const fn new() -> Self {
         Self {
-            radio,
-            timer,
+            radio: R::DEFAULT,
+            timer: T::DEFAULT,
             tx_id: 0,
             rx_id: [128; 8],
             ack_packet: Packet::default(),
             packet: Packet::default(),
-            state: RadioState::default(),
-            chan,
+            state: RadioState::Disabled,
+            chan: C::DEFAULT,
         }
     }
 
@@ -144,6 +149,7 @@ impl<R: RadioDriver, T: TimerDriver, C: PacketChannel> Radio<R, T, C> {
                             self.ack_packet.set_len(1);
                             self.ack_packet.set_type(PacketType::Ack);
                             self.ack_packet.set_id(self.packet.id());
+                            self.ack_packet.set_rx_addr(self.radio.rx_match());
                             self.radio.set_packet(&mut self.ack_packet);
                             compiler_fence(core::sync::atomic::Ordering::Release);
                             self.radio.start_tx();
@@ -208,6 +214,12 @@ impl<R: RadioDriver, T: TimerDriver, C: PacketChannel> Radio<R, T, C> {
     }
 }
 
+impl<R: RadioDriver, T: TimerDriver, C: PacketChannel> Default for RadioInterruptState<R, T, C> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PacketType {
@@ -218,19 +230,24 @@ pub enum PacketType {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Packet {
     pub addr: u8,
-    pub(crate) buffer: [u8; BUFFER_SIZE + META_SIZE],
+    pub(crate) buffer: [u8; BUFFER_SIZE],
 }
 
 impl Packet {
     const LEN_INDEX: usize = 0;
     const ID_INDEX: usize = 1;
     const TYPE_INDEX: usize = 2;
+    const RX_ADDR_INDEX: usize = 3;
 
     pub const fn default() -> Self {
         Self {
             addr: 0,
-            buffer: [(META_SIZE - 1) as u8; BUFFER_SIZE + META_SIZE],
+            buffer: [(META_SIZE - 1) as u8; BUFFER_SIZE],
         }
+    }
+
+    pub fn buffer_ptr(&self) -> *const u8 {
+        self.buffer.as_ptr()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -273,6 +290,14 @@ impl Packet {
 
     pub fn set_type(&mut self, packet_type: PacketType) {
         self.buffer[Self::TYPE_INDEX] = packet_type as u8;
+    }
+
+    pub fn set_rx_addr(&mut self, addr: u8) {
+        self.buffer[Self::RX_ADDR_INDEX] = addr;
+    }
+
+    pub fn rx_addr(&self) -> u8 {
+        self.buffer[Self::RX_ADDR_INDEX]
     }
 
     pub fn copy_from_slice(&mut self, src: &[u8]) {
