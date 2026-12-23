@@ -142,8 +142,6 @@ impl<R: RadioDriver, T: TimerDriver, C: PacketChannel> RadioInterruptState<R, T,
             RadioState::Rx => {
                 if self.radio.is_disabled() {
                     if self.radio.crc_ok() {
-                        #[cfg(test)]
-                        dbg!(self.packet);
                         if self.packet.is_packet_type(PacketType::Data) {
                             self.state = RadioState::RxAck;
                             self.ack_packet.set_len(1);
